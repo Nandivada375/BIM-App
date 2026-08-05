@@ -23,6 +23,12 @@ export function ViewerProvider({ children }: { children: ReactNode }) {
   const [viewer] = useState(viewerRef.current);
   const disposeTimer = useRef<number | null>(null);
 
+  // A handle on the engine from the devtools console is worth a lot when
+  // debugging camera, streaming or picking behaviour. Dev builds only.
+  if (import.meta.env.DEV) {
+    (window as Window & { viewer?: BimViewer }).viewer = viewer;
+  }
+
   useEffect(() => {
     const store = useViewerStore.getState();
     const unsubscribers = [

@@ -28,7 +28,7 @@ export function ToolsPanel() {
           ]}
           onChange={(projection) => {
             patchSettings({ projection });
-            viewer.setProjection(projection);
+            void viewer.setProjection(projection);
           }}
         />
         <SegmentedControl

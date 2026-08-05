@@ -157,6 +157,14 @@ export class BimViewer {
     renderer.postproduction.enabled = true;
     renderer.postproduction.style = OBCF.PostproductionAspect.COLOR_SHADOWS;
 
+    // Switching projection swaps `camera.three` for a different object, but the
+    // postproduction composer baked the old one into its passes — without this
+    // the viewport keeps rendering through the perspective camera while the
+    // controls drive the orthographic one, and the view appears frozen.
+    world.camera.projection.onChanged.add(() => {
+      renderer.postproduction.updateCamera();
+    });
+
     this.components.get(OBC.Grids).create(world);
     this.applyTheme(theme);
 
@@ -614,8 +622,8 @@ export class BimViewer {
     await this.world.camera.fitToItems(selection);
   }
 
-  setProjection(projection: OBC.CameraProjection) {
-    this.world.camera.projection.set(projection);
+  async setProjection(projection: OBC.CameraProjection) {
+    await this.world.camera.projection.set(projection);
     // An infinite grid that fades with distance looks wrong under an
     // orthographic camera, where "distance" no longer shrinks anything.
     const grid = this.components.get(OBC.Grids).list.get(this.world.uuid);
@@ -629,10 +637,12 @@ export class BimViewer {
   async orient(orientation: CameraOrientation) {
     if (this.fragments.list.size === 0) return;
     const boxer = this.components.get(OBC.BoundingBoxer);
-    boxer.list.clear();
-    boxer.addFromModels();
     const { position, target } = await boxer.getCameraOrientation(orientation);
-    boxer.list.clear();
+
+    // Point the camera down the requested axis, then let the fit decide how far
+    // back to sit. `getCameraOrientation` offsets by a single bounding-box
+    // side, which on anything wider than it is tall drops the camera inside the
+    // geometry.
     await this.world.camera.controls.setLookAt(
       position.x,
       position.y,
@@ -640,8 +650,9 @@ export class BimViewer {
       target.x,
       target.y,
       target.z,
-      true,
+      false,
     );
+    await this.world.camera.fitToItems();
   }
 
   // ------------------------------------------------------------------ tooling
