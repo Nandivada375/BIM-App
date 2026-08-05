@@ -1,245 +1,134 @@
-# Retail Space Planning - NVIDIA Omniverse
+# Open BIM Viewer
 
-A modern, interactive web application for retail space planning powered by NVIDIA Omniverse platform. This application provides real-time 3D visualization, AI-powered layout optimization, and collaborative workspace for retail design professionals.
+A BIM web app built on the [ThatOpen](https://github.com/ThatOpen) engine —
+`@thatopen/components`, `@thatopen/components-front` and the v3 **fragments**
+streaming engine — with React 19, TypeScript and Tailwind CSS v4.
 
-## Features
+Open an IFC file in the browser and it is converted to fragments, streamed to
+the GPU tile by tile, and explorable: spatial tree, property sets, category and
+storey grouping, isolation, section planes and measurements.
 
-### Core Capabilities
+![Open BIM Viewer](docs/screenshot-dark.png)
 
-- **Real-Time 3D Visualization**: Photorealistic rendering with NVIDIA RTX ray tracing technology
-- **AI-Powered Layout Optimization**: Intelligent product placement and traffic flow analysis
-- **Multi-User Collaboration**: Real-time collaborative design in shared virtual environment
-- **Asset Library Integration**: Access to thousands of retail fixtures and products from Omniverse Nucleus
-- **GPU-Accelerated Performance**: Lightning-fast rendering powered by NVIDIA CUDA
-- **Customizable Templates**: Industry-standard templates and custom layout creation
+## What it does
 
-### Professional Tools
+| | |
+|---|---|
+| **Load** | Drag and drop `.ifc` (converted in a worker via web-ifc) or `.frag` (instant). Several models at once, automatically coordinated. |
+| **Explore** | IFC spatial tree with search, click-to-select in the viewport, hover highlighting. |
+| **Inspect** | Attributes, property sets (`Pset_*`) and quantity sets (`Qto_*`), plus the IFC GlobalId. |
+| **Filter** | Groups by IFC category and by building storey; select, isolate or hide any group in one click. |
+| **Section** | Double-click a surface to cut through it; drag the plane, delete it with <kbd>Delete</kbd>. |
+| **Measure** | Length and area, snapped to model geometry. |
+| **Navigate** | Perspective/orthographic, orbit/walk/plan modes, six axis-aligned views, zoom to selection. |
+| **Export** | Save any model as `.frag` — reopening skips IFC parsing entirely. |
+| **Tune** | Graphics quality, ambient occlusion, outlines, streaming freeze, light/dark theme. |
 
-1. **Measurement Tools**
-   - Linear measurements
-   - Area calculation
-   - Volume analysis
+## Getting started
 
-2. **Material Editor**
-   - PBR (Physically Based Rendering) materials
-   - Texture mapping
-   - Extensive material library
-
-3. **Lighting Studio**
-   - IES light profiles
-   - Natural lighting simulation
-   - Light analysis and optimization
-
-4. **Traffic Simulator**
-   - Customer flow patterns
-   - Bottleneck detection
-   - AI-powered optimization suggestions
-
-## Technology Stack
-
-- **Frontend**: HTML5, CSS3, JavaScript (ES6+)
-- **Styling**: Modern CSS with CSS Grid, Flexbox, and custom properties
-- **Fonts**: Inter (Google Fonts)
-- **Platform**: NVIDIA Omniverse
-- **Rendering**: RTX Real-Time Ray Tracing
-- **3D Format**: USD (Universal Scene Description)
-
-## Project Structure
-
-```
-BIM-App/
-├── index.html          # Main HTML structure
-├── styles.css          # Modern CSS styling and animations
-├── script.js           # Interactive JavaScript functionality
-└── README.md           # Project documentation
+```bash
+npm install
+npm run dev          # http://localhost:5173
 ```
 
-## Getting Started
+```bash
+npm run build        # typecheck + production bundle in dist/
+npm run preview      # serve the production build
+npm run typecheck
+```
 
-### Prerequisites
+Requires Node 20+ and a browser with WebGL 2 (Chrome 90+, Firefox 88+, Safari
+16.4+, Edge 90+).
 
-- Modern web browser (Chrome, Firefox, Safari, or Edge)
-- NVIDIA Omniverse (optional, for full 3D integration)
-- NVIDIA RTX GPU (recommended for optimal performance)
+There is no sample model in the repo. Any IFC2X3 / IFC4 file works — the
+[ThatOpen test models](https://github.com/ThatOpen/engine_components/tree/main/resources)
+are a good starting point.
 
-### Installation
+## How it fits together
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Nandivada375/BIM-App.git
-   cd BIM-App
-   ```
+```
+src/
+├─ bim/                    Engine layer — no React
+│  ├─ viewer.ts            BimViewer: owns Components, the world and every tool
+│  ├─ properties.ts        IFC item data → panel-ready rows and groups
+│  ├─ categories.ts        IFCBUILDINGSTOREY → "Building Storey"
+│  ├─ constants.ts         Worker/WASM URLs, classification names, colors
+│  ├─ types.ts             UI-facing types (no engine objects leak out)
+│  └─ ViewerProvider.tsx   Creates the viewer, pipes its events into the store
+├─ state/                  Zustand store + theme (outside React, the 3D scene needs it)
+├─ components/
+│  ├─ viewport/            Canvas host, floating toolbar, view cube
+│  ├─ panels/              Models, structure, groups, properties, tools, settings
+│  ├─ layout/              Top bar, side panel, status bar, toasts, error boundary
+│  └─ ui/                  Button, toggle, slider, icons, feedback
+└─ hooks/                  Keyboard shortcuts, frame stats
+```
 
-2. Open the application:
-   ```bash
-   # Simply open index.html in your web browser
-   open index.html
-   ```
+**One rule holds the design together: React never touches the engine directly.**
+`BimViewer` is a plain class. It owns the `Components` instance, the world, and
+every tool, and it emits typed events (`modelsChanged`, `selectionChanged`,
+`propertiesChanged`, …). `ViewerProvider` subscribes to those events and writes
+them into a Zustand store; panels read the store. The render loop therefore
+never enters React's reconciler, and the 3D layer can be exercised without
+mounting a component.
 
-   Or use a local development server:
-   ```bash
-   # Using Python
-   python -m http.server 8000
+### Notes on the engine
 
-   # Using Node.js
-   npx http-server
-   ```
+A few decisions that are easy to get wrong with the v3 fragments engine:
 
-3. Navigate to `http://localhost:8000` in your browser
+- **The worker and WASM are served from our own origin.** `FragmentsManager.getWorker()`
+  fetches the worker from unpkg; instead `vite.config.ts` copies the
+  version-matched `worker.mjs` and the web-ifc `.wasm` binaries into
+  `dist/thatopen/`. The app works offline, behind a proxy, and under a strict CSP.
+- **`fragments.list.onItemSet` fires while the worker is still streaming.** It is
+  used only to attach the model to the scene and the camera; every data query
+  waits for the `load()` promise instead, otherwise the worker answers
+  `Model not found`.
+- **Classification names are passed explicitly.** `Classifier.byCategory()` stores
+  *queries*, not fixed item lists, so group sizes are read through the group's
+  own `get()` rather than its static `map`.
+- **three's `TTFLoader` imports opentype.js from a CDN** as a *static* import, which
+  means a blocked CDN stops the whole engine chunk from evaluating. The URL is
+  aliased to a local copy in `vite.config.ts`.
+- **The camera drives streaming.** Every `rest`/`update` from the camera controls
+  triggers `fragments.core.update(true)` so the visible tiles stay in sync.
 
-### NVIDIA Omniverse Integration
+## Keyboard
 
-For full 3D functionality, install NVIDIA Omniverse:
-
-1. Download NVIDIA Omniverse from [nvidia.com/omniverse](https://www.nvidia.com/en-us/omniverse/)
-2. Install Omniverse Launcher
-3. Install required Omniverse applications:
-   - Omniverse Create
-   - Omniverse Nucleus (for asset management)
-4. Launch the Retail Space Planning extension
-
-## Usage
-
-### Navigation
-
-The application features a clean, intuitive interface with the following sections:
-
-- **Hero Section**: Overview and key statistics
-- **Features**: Detailed capabilities powered by Omniverse
-- **Workspace**: Interactive 3D viewport with tools and properties
-- **Tools**: Professional planning tools and utilities
-
-### Keyboard Shortcuts
-
-- `Ctrl/Cmd + S`: Save project to Omniverse Nucleus
-- `Ctrl/Cmd + Z`: Undo last action
-- `Ctrl/Cmd + Shift + Z`: Redo last action
-- `Delete/Backspace`: Delete selected object
-
-### Workspace Controls
-
-**Viewport Tools:**
-- **Select**: Pick and select objects in the scene
-- **Move**: Translate objects in 3D space
-- **Rotate**: Rotate objects around axes
-- **Scale**: Resize objects uniformly or non-uniformly
-- **Grid**: Toggle grid display for alignment
-- **Snap**: Enable snapping to grid points
-- **Camera**: Adjust viewport camera settings
-
-**Property Panel:**
-- Transform: X, Y, Z position controls
-- Rotation: X, Y, Z rotation angles
-- Scale: X, Y, Z scale factors
-
-### Project Management
-
-1. **Create New Project**: Click "Get Started" or "Start Free Trial"
-2. **Load Existing Project**: Select from the Project Library sidebar
-3. **Browse Assets**: Choose from asset categories to add to your scene
-4. **Collaborate**: Share your project for real-time collaboration
-
-## Design System
-
-### Color Palette
-
-- **Primary**: #76B900 (NVIDIA Green)
-- **Secondary**: #00D4AA (Teal)
-- **Accent**: #7F00FF (Purple)
-- **Dark Background**: #0A0E27
-- **Dark Card**: #131728
-- **Text**: #FFFFFF (White)
-- **Gray**: #8B92A7
-
-### Typography
-
-- **Font Family**: Inter
-- **Weights**: 300 (Light), 400 (Regular), 500 (Medium), 600 (Semi-Bold), 700 (Bold)
-
-### Components
-
-All components follow modern design principles:
-- Clean, minimalist interface
-- Smooth animations and transitions
-- Responsive design for all screen sizes
-- Dark theme optimized for extended use
-- High contrast for accessibility
-
-## Browser Compatibility
-
-- Chrome 90+ ✓
-- Firefox 88+ ✓
-- Safari 14+ ✓
-- Edge 90+ ✓
+| Key | Action |
+|---|---|
+| <kbd>F</kbd> | Zoom to selection (or extents) |
+| <kbd>I</kbd> | Isolate selection |
+| <kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd> | Hide selection / show everything |
+| <kbd>Ctrl</kbd>+click | Add to selection |
+| <kbd>Esc</kbd> | Cancel the active tool, else clear the selection |
+| <kbd>Delete</kbd> | Remove the section plane under the cursor |
 
 ## Performance
 
-The application is optimized for high performance:
-- 60 FPS target frame rate
-- GPU-accelerated rendering
-- Efficient DOM manipulation
-- Lazy loading for assets
-- Optimized CSS animations
+Fragments streams geometry based on the camera, so model size is mostly a
+question of how much detail you ask for:
 
-## Responsive Design
+- **Graphics quality** (Settings) is the main lever — it changes tile resolution
+  across every loaded model.
+- **Freeze streaming** stops tile loading entirely, useful for a fixed view.
+- **Export to `.frag`** once and load that afterwards; IFC parsing is by far the
+  most expensive step and it only has to happen once.
+- Ambient occlusion and outlines are full-screen passes; turning them off buys
+  frames on integrated GPUs.
 
-The application is fully responsive and adapts to:
-- Desktop (1920px and above)
-- Laptop (1366px - 1919px)
-- Tablet (768px - 1365px)
-- Mobile (320px - 767px)
+## Built with
 
-## Future Enhancements
+[@thatopen/components](https://github.com/ThatOpen/engine_components) ·
+[@thatopen/fragments](https://github.com/ThatOpen/engine_fragments) ·
+[web-ifc](https://github.com/ThatOpen/engine_web-ifc) ·
+[three.js](https://threejs.org) · [React](https://react.dev) ·
+[Tailwind CSS](https://tailwindcss.com) · [Vite](https://vite.dev) ·
+[Zustand](https://zustand.docs.pmnd.rs)
 
-- [ ] WebGL/WebGPU viewport integration
-- [ ] Real-time USD streaming
-- [ ] VR/AR support for immersive design
-- [ ] Advanced analytics dashboard
-- [ ] Cloud rendering integration
-- [ ] Mobile app companion
-- [ ] Integration with retail management systems
-- [ ] Automated compliance checking
-- [ ] AI-powered design suggestions
-- [ ] Export to CAD formats
-
-## Contributing
-
-Contributions are welcome! Please follow these steps:
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/YourFeature`
-3. Commit your changes: `git commit -m 'Add YourFeature'`
-4. Push to the branch: `git push origin feature/YourFeature`
-5. Submit a pull request
+The previous NVIDIA Omniverse retail-planning page is kept under
+[`legacy/retail-omniverse/`](legacy/retail-omniverse/).
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
-
-## Acknowledgments
-
-- NVIDIA Omniverse team for the powerful platform
-- Inter font by Rasmus Andersson
-- The open-source community for inspiration
-
-## Support
-
-For support and questions:
-- Create an issue on GitHub
-- Contact: support@retailspaceplanning.com
-- Documentation: [docs.retailspaceplanning.com](https://docs.retailspaceplanning.com)
-
-## About NVIDIA Omniverse
-
-NVIDIA Omniverse is a powerful platform for 3D design collaboration and simulation. It provides:
-- Real-time ray tracing with RTX technology
-- USD-based interoperability
-- Multi-user collaboration
-- Physics simulation
-- AI-powered tools
-
-Learn more at [nvidia.com/omniverse](https://www.nvidia.com/en-us/omniverse/)
-
----
-
-**Powered by NVIDIA Omniverse** | Built with ❤️ for retail professionals
+MIT
